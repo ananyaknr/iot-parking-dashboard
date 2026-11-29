@@ -61,7 +61,11 @@ if(Test-Path $ledgerPath){
                 for($n=0;$n -lt 30 -and -not $p.HasExited;$n++){Start-Sleep -Milliseconds 500;$p.Refresh()}
                 if(-not $p.HasExited){throw 'Sender did not stop; preserving stop file and refusing restart'}
                 Remove-Item -LiteralPath $stop
-            }else{Stop-Process -Id $p.Id; $p.WaitForExit()}
+            }else{
+                # A Windows venv launcher owns a child interpreter; stop the verified tree.
+                & taskkill.exe /PID $p.Id /T /F | Out-Null
+                if($LASTEXITCODE){throw "Could not stop owned $($entry.Name) process tree"}
+            }
         }
     }
     $old.PSObject.Properties | ForEach-Object {$ledger[$_.Name]=$_.Value}

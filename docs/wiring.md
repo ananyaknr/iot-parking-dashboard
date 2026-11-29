@@ -1,20 +1,52 @@
-# Working wiring — preserve connections
+﻿# Current hardware wiring
 
-## Current gate assignment, 2026-11-26
+Supported controller: **standard ESP32 DevKit**, ESP32-D0WD family, 4 MB flash.
+ESP32-S3-specific pin mappings are not used. This reference describes intended
+connections; current acceptance status is in [the README](../README.md).
+Power off before changing wiring. Keep SG90 disconnected during preflight.
 
-The owner reports U1 D2/D3, U2 D4/D5, KY-002 D6 and I2C LCD A4/A5 connected
-and diagnostic-tested. After the hardware correction, USB enumeration identifies
-UNO COM7 (CH340, VID 1A86/PID 7523) and ESP32 COM10 (CH9102,
-VID 1A86/PID 55D4). COM assignments can change; detect them before each upload.
-UNO D10 RX connects to ESP32 GPIO26 TX. UNO D11 TX reaches ESP32 GPIO25 RX
-through the corrected divider below. Both boards share signal ground.
+## ESP32 environmental sensors
 
-The UNO sensors and ESP32 sensors now use **two separate breadboards and separate
-sensor power circuits**, powered from their respective USB-connected boards.
-Keep the positive power rails separate; retain the common signal ground.
-The divider uses **three 1 kΩ resistors**: one upper resistor from UNO D11 to
-the GPIO25 junction, and two series 1 kΩ resistors from that junction to GND
-(2 kΩ lower leg). Nominal output is `5 V × 2/(1+2) = 3.33 V`.
+| Function | ESP32 connection | Electrical requirement |
+|---|---|---|
+| DHT22 data | GPIO4 | 3.3 V-compatible DATA and pull-up; a bare sensor needs the appropriate pull-up |
+| DHT22 supply | 3V3 / GND for the current sensor setup | Follow the module labels, not assumed pin order |
+| LDR analog signal | GPIO34 | ADC1 input only; signal within 0–3.3 V |
+| MQ-2 analog signal | GPIO35 | ADC1 input only; preserve reviewed divider/conditioning to 0–3.3 V |
+| UART RX | GPIO25 | UNO TX through divider below |
+| UART TX | GPIO26 | To UNO D10 RX |
+
+GPIO34/35 have no internal pull-up/down and cannot be outputs. The MQ-2 heater
+needs its appropriate supply; do not power it from a GPIO or assume the ESP32
+3V3 rail can supply its heater. A 5 V-powered module's analog output must be
+conditioned before it reaches GPIO35. MQ-2 ADC values are uncalibrated, not ppm.
+
+The UNO and ESP32 use separate positive supply rails for their sensor circuits.
+Keep those positive rails separate and connect common signal ground. For isolation
+checks, USB-only means all sensor/UART/external-power leads removed from ESP32.
+
+## UNO gate inputs and display
+
+| Function | UNO connection |
+|---|---|
+| U1 entrance HC-SR04 | TRIG D2 / ECHO D3 |
+| U2 exit HC-SR04 | TRIG D4 / ECHO D5 |
+| Ultrasonic supply | UNO-side 5 V / GND |
+| KY-002 vibration | D6; preserve reviewed module supply/pull-up |
+| I2C LCD | SDA A4 / SCL A5; detected address was 0x27, verify locally |
+| UART RX / TX | D10 / D11 |
+| SG90 control | D9 reserved; **servo remains disconnected** |
+
+U1/U2 are approach lanes, not individual parking bays. Vibration reporting is a
+sampled transition count; polarity/calibration is not established. See the
+[build modes](autonomous-gate.md) and [physical contract](physical-inferred-contract.md)
+for policy timing; do not infer physical readiness from an old G2/G3 build.
+
+## Bidirectional UART
+
+Both boards use **19200 baud, 8N1** between boards and **115200** for integrated
+USB diagnostics. UNO D11 is a 5 V output and must not directly drive ESP32 RX.
+The divider uses one upper 1 kΩ resistor and two lower series 1 kΩ resistors:
 
 ```text
 UNO D11 TX -- 1 kΩ --+-- ESP32 GPIO25 RX
@@ -24,38 +56,25 @@ UNO D11 TX -- 1 kΩ --+-- ESP32 GPIO25 RX
                    1 kΩ
                     |
                  common GND
+
 ESP32 GPIO26 TX -------- UNO D10 RX
+UNO GND --------------- ESP32 GND
 ```
 
-These wiring changes were completed manually by the owner. Verification work
-does not modify wiring. See the current acceptance ledger for measured results.
-New gate firmware uses **19200 inter-board baud and 115200 USB on both boards**.
-ESP32 DHT22 GPIO4, LDR34 and MQ-2 35 remain unchanged. SG90 is disconnected,
-D9 is unused, and suitable external servo power is unavailable. No rewiring or
-servo output is authorized. Thresholds 15/18 cm and clear dwell 800 ms are
-provisional pending physical calibration. KY polarity is unverified; its counter
-is sampled transitions, not calibrated vibration events.
+Nominal divider output is `5 V × 2 / (1 + 2) = 3.33 V`. Check resistor placement
+and the actual signal voltage as part of supervised hardware acceptance. A valid
+UART session/handshake and increasing valid frames establish more than the byte
+counter alone. Never send OPEN/CLOSE/ARM/RESET just to check the serial connection.
 
-The following table/text is retained as historical pre-gate wiring evidence; it
-does not describe the newly owner-reported U2/KY/LCD installation.
+## Board identification and power acceptance
 
-Disconnect power before changing physical wiring. No rewiring is needed for the native Windows deployment.
+Detect USB ports each time. The latest laptop enumeration used UNO CH340 on COM8
+and ESP32 CP210x on COM9; those numbers are not configuration requirements.
+The standalone diagnostic sketch's older 9600 baud is not the integrated firmware.
 
-| Board | Device / function | Connection |
-|---|---|---|
-| UNO | HC-SR04 A1 TRIG / ECHO | D2 / D3 |
-| UNO | HC-SR04 power | 5V / GND |
-| UNO | Future HC-SR04 M1 | D4 / D5 reserved; disabled |
-| UNO | Future KY-002 vibration | D6 reserved; not installed |
-| UNO | Future servo | D9 reserved |
-| UNO | UART RX / TX | D10 / D11, 9600 baud |
-| UNO | Future I2C LCD | A4 / A5 reserved |
-| ESP32 | DHT22 signal | GPIO4 |
-| ESP32 | LDR analog | GPIO34 |
-| ESP32 | MQ-2 analog | GPIO35 |
-| ESP32 | UART RX / TX | GPIO25 / GPIO26, 9600 baud |
-| ESP32 | USB debug | 115200 baud |
-
-UNO D11 TX reaches ESP32 GPIO25 RX through the existing voltage divider. Both boards share GND. ESP32 GPIO26 TX is configured but physically unconnected. Preserve the existing sensor power and analog voltage conditioning; do not connect a 5V output directly to an ESP32 pin.
-
-M1 and vibration remain disabled. UNO M1 fields are null; vibration fields are null and status is `not_installed`. Raw MQ-2 readings are unconditioned/uncalibrated and not gas concentration measurements. Existing working UNO and original ESP32 source are retained.
+Confirm the ESP32 chip and flash read before upload. Require verified upload
+hashes and stable USB-only operation, then reconnect circuits one at a time with
+power off between changes. Stop on brownouts, repeated resets or supply instability.
+Physical servo power, common-ground layout, unloaded linkage, conservative angles,
+UART/sensor timing and emergency-stop behavior need separate supervised acceptance
+before SG90 is connected. A software flag never measures barrier position.

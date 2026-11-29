@@ -1,96 +1,149 @@
-# Native Windows demo startup
+﻿# Demo operation and network recovery
 
-From an **Administrator PowerShell**, run:
+Complete [the Windows setup guide](windows-handoff.md) once per computer. These
+commands assume Python environments, native executables, private configuration,
+reviewed wiring and healthy hardware are already present. Keep SG90 disconnected
+and the command-producing worker stopped during preflight.
+
+## Start
+
+From Administrator PowerShell in the sensor checkout:
 
 ```powershell
-powershell -NoProfile -ExecutionPolicy Bypass -File C:\CEDT\Iot\sensor-monitoring\scripts\start-demo.ps1
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts/start-demo.ps1
 ```
 
-Python access must be authorized for the owner installation. The existing Python
-3.12.3 and both venvs work outside the restricted agent sandbox; the previous
-"missing Python" diagnosis was an access failure. No reinstallation is needed.
+Open **http://127.0.0.1:8081/#/dashboard**. The `#/gate` route shows both cameras.
+Supply `-ReceiverRoot 'C:\path\intelligence-parking-lot'` if the receiver is not in
+the default sibling directory.
 
-The intended SSID comes from the existing private ESP32 `secrets.h`, or an explicit
-`DEMO_WIFI_SSID` environment variable. It is saved in ignored
-`.runtime/demo-network.json`. A mismatching SSID fails before service startup.
-The active physical Wi-Fi IPv4 and prefix determine scanning and broker binding.
-Subnets larger than 1024 addresses are rejected to avoid an unbounded scan.
+Startup performs these checks/actions in order:
 
-The launcher maintains native Mosquitto authentication/ACLs, scopes TCP 1883 and
-UDP 1884 firewall rules to the selected interface/address/local subnet and exact
-executables, starts native InfluxDB, verifies both cameras, starts the isolated
-physical sender and API, runs **only** worker `--check`, and starts the gateway.
-It has no active-worker switch. Explicit owner authorization and a separately
-coordinated hardware acceptance step are required to start the real worker.
-Existing safety-stop files and unknown port owners are never cleared/replaced.
+1. Verify both existing Python 3.12 environments and receiver imports.
+2. Check the configured hotspot SSID, active physical Wi-Fi interface, IPv4/prefix
+   and bounded subnet size (at most 1024 addresses).
+3. Refuse known active command publishers; stop/restart only verified
+   launcher-owned processes. Existing safety-stop files are never silently cleared.
+4. Scope TCP 1883 and UDP 1884 firewall rules to the detected interface/address,
+   local subnet and the relevant executable. Administrator rights are required.
+5. Start native authenticated Mosquitto and local InfluxDB using existing data.
+6. Discover both cameras by `/health` role/MAC and decode a newly requested JPEG
+   from each; reject duplicate, unknown or missing roles.
+7. Start the isolated physical-inferred sender and receiver API.
+8. Run the receiver **`--gate-mode physical_inferred_test --check` only**.
+9. Start the unified gateway and print freshness/mode readiness and its URL.
 
-Camera discovery scans `/health` on the selected subnet, requires distinct
-`entrance`/`exit` identities, rejects duplicate roles/MACs, and decodes a newly
-requested JPEG per role. URLs go into the receiver process environment, not its
-private `.env`. No recognition, identification flash, capture storage or parking
-write is invoked by discovery. Cameras require no new firmware.
+The SSID is read from the private integrated gateway `secrets.h` and saved in
+`.runtime/demo-network.json`. An explicit `DEMO_WIFI_SSID` environment value
+selects a deliberately changed hotspot; all devices must also be configured to
+join it. IP changes alone do not require changing Wi-Fi credentials or firmware.
 
-The receiver uses `.runtime/demo-physical-inferred/parking.sqlite3`, `photos/`
-and a private persistent `key.txt`. The sender retains its physical-inferred
-ledger, isolated `sensor_test` bucket and `parking/test` topics. Cloud writes are
-disabled in physical mode. Existing production data and old simulation ledgers
-remain separate. Startup never uploads firmware or opens a serial port.
+The original production sensor backend on 5000 is separate. Do not use the older
+`start-unified-dashboard.ps1`: it requires a simulation API and is not the
+physical-inferred startup path. `start-demo.ps1` has no active-worker switch.
 
-Open `http://127.0.0.1:8081/#/dashboard`. Readiness distinguishes the physical API
-from matching fresh P3 firmware; old simulation firmware cannot satisfy physical
-readiness. A capability flag/commanded angle is not measured servo position, and
-inferred clearance is not measured vehicle passage.
+## Data, authentication and readiness
 
-## Broker discovery and reconnection
+| Service / state | Location |
+|---|---|
+| Unified read gateway | `127.0.0.1:8081` |
+| Isolated sensor backend | `127.0.0.1:5001`, bucket `sensor_test` |
+| Local receiver | `127.0.0.1:8001`, mode `physical_inferred_test`, workflow `passage` |
+| Receiver data and private passage key | `.runtime/demo-physical-inferred/` |
+| Sender durable ledger | `.runtime/parking-v1-physical-inferred-test.sqlite3` |
+| Native process ledger | `.runtime/processes.json` |
+| Demo process ledger | `.runtime/demo-processes.json` |
+| Demo logs | `.runtime/demo-*.stdout.log` / `.stderr.log` |
+| MQTT control/event topics | Isolated `parking/test/*`, including `parking/test/v1/*` |
 
-mDNS was considered: ESP32 supports it, but this Windows installation has no
-assumed DNS-SD advertiser and phone hotspots may filter multicast. See
-[Espressif mDNS](https://docs.espressif.com/projects/esp-idf/en/release-v4.4/esp32/api-reference/mdns.html).
-The implementation instead uses **unicast** UDP discovery on port 1884 across
-the ESP32's DHCP subnet, before MQTT reconnect. Requests carry a random nonce;
-responses bind nonce, source IP and broker port using HMAC-SHA256 with the existing
-private MQTT password. MQTT still authenticates normally. No password is sent in
-the discovery datagram. Multiple authenticated responders are rejected.
+Environment telemetry retains `parking/gateway/telemetry` for compatibility.
+Gate wire telemetry uses `parking/test/gate/v3/telemetry`. MQTT authentication and
+`infra/mosquitto/acl` remain enforced. Physical mode disables test-cloud writes;
+parking storage is local, with no shared Supabase writes. Runtime directories and
+keys are not shipped through GitHub or copied to another computer as process state.
 
-The new ESP32 build needs **one initial supervised upload after the cable arrives**.
-It then discovers changing broker addresses without recompiling. The network task
-owns all discovery/MQTT work; UART sampling stays in its existing task. Existing
-five-second reconnect/backoff and connection-generation protections remain.
-Compile-only artifact: `.tools/build-esp32-demo-discovery/esp32_gate_sim.ino.bin`.
+Dashboard Basic authentication uses the existing local sensor configuration.
+Readiness at `/api/integration/readiness` separates API/storage/MQTT availability,
+environment freshness, gate freshness and `firmware_mode_matches_api`. Old G3/A3
+or missing telemetry cannot make the physical API gate-ready. A latched hold can
+coexist with fresh telemetry. Do not reset it simply to make readiness green.
+Inferred clearance is not measured vehicle passage; a servo build flag or angle
+is not a position measurement. Hardware acceptance remains separately supervised.
 
-If UDP is filtered but normal client-to-client TCP works, the local USB-only
-configuration line `BROKER|<current-laptop-IPv4>` sets a persistent NVS fallback
-using the built-in [Preferences API](https://docs.espressif.com/projects/arduino-esp32/en/latest/api/preferences.html).
-It accepts only an IPv4 address, never sends anything to UNO, and does not require
-recompilation. It is not sent by startup. Discovery is preferred, then saved NVS
-fallback, then the existing private `MQTT_HOST`. Hotspot client isolation blocking
-all peer traffic cannot be fixed by discovery; use a hotspot permitting peer TCP.
+## Stop and restart
 
-Re-run the same startup command after changing the laptop network or when camera
-DHCP addresses change. It rediscovers cameras and gracefully restarts only its
-own sender, preserving pending feedback and storage. Ordinary ESP32 Wi-Fi/MQTT
-reconnections are automatic. This version does not continuously supervise Windows
-interface changes or rewrite receiver camera URLs while it is running.
+From the same checkout, close any ongoing analysis request, then:
 
-## Verification on 2026-11-29
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts/stop-demo.ps1
+```
 
-- PASS: both existing Python 3.12.3 environments; no reinstall/model downloads.
-- PASS: intended `jm` hotspot detected as `172.20.10.12/28`.
-- PASS: native MQTT listener on that address and Influx health/setup HTTP 200;
-  localhost bootstrap now explicitly bypasses system proxies.
-- PASS: authenticated read-only MQTT connection and both subscription grants;
-  no gateway or gate-v3 telemetry arrived during the six-second observation.
-- PASS: focused synthetic changed-subnet, wrong-network, duplicate/missing-role,
-  authenticated UDP/rejected unauthenticated UDP tests.
-- PASS: ESP32 compile with installed core 4.0.0; no upload or serial writes.
-- PASS: single gateway physical-readiness test rejects old firmware and accepts
-  matching synthetic P3 telemetry; dashboard JavaScript and PowerShell syntax.
-- BLOCKED: live camera scan did not find both healthy roles; no fresh camera
-  identity/JPEG success is claimed.
-- BLOCKED: this agent's execution token cannot create firewall rules. Final
-  startup correctly stops with an Administrator PowerShell instruction. Full
-  end-to-end startup, worker API check and physical hardware acceptance therefore
-  remain unverified on the current hardware.
+This verifies executable path and process start time, gracefully requests sender
+shutdown and stops only the launcher-owned process trees. It preserves existing
+safety-stop files, SQLite/photos, MQTT/Influx data and the native broker/InfluxDB.
+It never stops an unrelated listener. Stop failures leave the ledger for inspection.
 
-No active worker, firmware upload, servo actuation, shared Supabase write or merge.
-Unrelated local `dashboard/static/style.css` changes are excluded from this work.
+To stop this project's native services as well, after stopping the demo:
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts/stop-native.ps1
+```
+
+For a normal restart, run `start-demo.ps1` again. After a network change, first
+stop the demo, join the intended hotspot and rerun startup. The broker rebinds to
+the current IPv4, firewall scope is refreshed and cameras are rediscovered. The
+launcher can restart its owned processes, but an explicit stop first makes a
+partially failed startup easier to diagnose. Unknown port owners are not replaced.
+
+If `.runtime/gate-demo.stop` exists before startup, inspect its reason and the
+hardware condition. Remove it only deliberately after resolving that condition.
+Never delete a database or ledger to bypass a safety stop or mode binding.
+
+## Broker discovery and fallback
+
+The integrated standard-ESP32 firmware discovers the current broker before MQTT
+reconnection using **unicast UDP 1884** across its DHCP subnet. Requests contain a
+random nonce; HMAC-SHA256 authenticates the request and the response's nonce,
+source address and broker port with the existing private MQTT password. MQTT
+continues to authenticate normally. No password is carried in discovery packets.
+Multiple authenticated responders are rejected.
+
+This avoids requiring an mDNS/DNS-SD advertiser on Windows or multicast forwarding
+on a phone hotspot. ESP32's [mDNS implementation](https://docs.espressif.com/projects/esp-idf/en/release-v4.4/esp32/api-reference/mdns.html)
+is available, but no claim is made that every hotspot forwards multicast.
+Hotspots blocking all peer traffic still cannot support camera/MQTT connections.
+
+The discovery firmware needs one initial board upload, already completed with
+hash verification on the current replacement ESP32. New machines/boards use the
+[setup guide](windows-handoff.md). Once installed with matching credentials, IP
+changes do not require recompilation.
+
+If UDP is filtered but peer TCP is available, use the ESP32's USB serial terminal
+at 115200 baud and send `BROKER|<current-laptop-IPv4>` followed by a newline. This
+configuration-only command updates a persistent NVS fallback; it sends no command
+to UNO. Startup never sends it. Resolution order is discovery, saved NVS IPv4,
+then private compiled `MQTT_HOST`. Wi-Fi/MQTT credential changes still require
+matching board configuration; discovery does not change authentication settings.
+
+Ordinary ESP32 Wi-Fi/MQTT reconnection is automatic. Windows interface changes
+and changed camera DHCP addresses require rerunning startup; this version has no
+continuous Windows network supervisor. Network work remains in the existing
+ESP32 network task, separate from UART/environment sampling.
+
+## Diagnose a failed prerequisite
+
+| Result | Action |
+|---|---|
+| Wrong hotspot / no Wi-Fi address | Join the configured 2.4 GHz network; do not scan a campus `/16` |
+| Missing or duplicate camera | Check power and hotspot membership; confirm each `/health` role/MAC; do not swap roles by guessing IP |
+| Missing Python | Execute each venv directly; distinguish permission denial from a missing base interpreter |
+| Missing native tool | Complete the local tool layout in the setup guide; do not introduce Docker/WSL |
+| Occupied port | Inspect the owner and stop only a confirmed obsolete project process; avoid duplicate services |
+| MQTT connected, no telemetry | Check board boot, matching secrets, current broker path and UART; a subscription grant is not sensor data |
+| UART bytes, no valid frames | Check crossed RX/TX, common ground, 19200 baud and UNO-TX voltage divider |
+| Physical mode mismatch | Keep worker stopped; verify actual UNO build instead of relabeling simulation data |
+| Brownout / repeated reset | Stop hardware acceptance; isolate USB-only and reconnect circuits one at a time with power off |
+
+Current acceptance scope is summarized in the [README](../README.md). No camera,
+sensor or gate success should be inferred from a previous laptop's saved IP,
+old logs, synthetic software checks or a successful application startup.
