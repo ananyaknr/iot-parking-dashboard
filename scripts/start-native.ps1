@@ -1,4 +1,4 @@
-param([switch]$SkipBackend)
+param([switch]$SkipBackend, [string]$BindAddress='')
 $ErrorActionPreference = 'Stop'
 $rootPath = Split-Path $PSScriptRoot -Parent
 Set-Location $rootPath
@@ -12,6 +12,7 @@ function Import-LocalEnvironment {
     }
 }
 Import-LocalEnvironment
+if ($BindAddress) { $env:MQTT_BIND_IP=$BindAddress }
 $python = Join-Path $rootPath '.venv/Scripts/python.exe'
 $mosquitto = Join-Path $rootPath '.tools/native/mosquitto/mosquitto.exe'
 $influxd = (Get-ChildItem (Join-Path $rootPath '.tools/native/influxdb') -Filter influxd.exe -Recurse | Select-Object -First 1).FullName
@@ -23,7 +24,13 @@ function Start-Owned([string]$name,[string]$exe,[string[]]$arguments,[int]$port)
     if ($ledger.ContainsKey($name)) {
         $entry=$ledger[$name]
         $existing=Get-Process -Id $entry.id -ErrorAction SilentlyContinue
-        if ($existing -and $existing.Path -eq $entry.path -and $existing.StartTime.ToUniversalTime().ToString('o') -eq $entry.started) { return }
+        if ($existing -and $existing.Path -eq $entry.path -and $existing.StartTime.ToUniversalTime().ToString('o') -eq $entry.started) {
+            if($name -eq 'mosquitto' -and $BindAddress){
+                $listener=Get-NetTCPConnection -State Listen -OwningProcess $existing.Id -LocalPort 1883 -ErrorAction SilentlyContinue
+                if($listener.LocalAddress -ne $BindAddress){Stop-Process -Id $existing.Id; $existing.WaitForExit()}
+                else{return}
+            }else{return}
+        }
     }
     $socket = New-Object Net.Sockets.TcpClient
     $probeAddress=if($name -eq 'mosquitto'){$env:MQTT_BIND_IP}else{'127.0.0.1'}

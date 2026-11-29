@@ -7,6 +7,7 @@
 #include <freertos/FreeRTOS.h>
 #include <freertos/queue.h>
 #include "secrets.h"
+#include "BrokerDiscovery.h"
 #include "MqttRecovery.h"
 // Full gate JSON can be decoded while the environmental ADC loop drains UART.
 // Reserve room for those nested frames and the MQTT hand-off on the ESP32.
@@ -29,6 +30,7 @@ PubSubClient mqtt(wifiClient);
 struct Message { bool uno; bool gate; bool ack; uint8_t v3;uint32_t received,generation; char payload[1024]; };
 struct DisplayMessage { char text[48]; uint32_t received,generation; bool usb; };
 QueueHandle_t displayQueue;
+QueueHandle_t brokerConfigQueue;
 char usbLine[48]; size_t usbLength=0; bool usbOverflow=false;
 QueueHandle_t publishQueue;
 std::atomic<bool> mqttOnline{false};
@@ -128,7 +130,16 @@ void readUSB() {
   while(Serial.available()) {
     char c=Serial.read();
     if(c=='\n') {
-      if(!usbOverflow && usbLength) {usbLine[usbLength]=0;queueDisplay(usbLine,true);}
+      if(!usbOverflow && usbLength) {
+        usbLine[usbLength]=0;
+        if(!strncmp(usbLine,"BROKER|",7)) {
+          IPAddress address;
+          if(brokerConfigQueue && address.fromString(usbLine+7) && uint32_t(address)!=0) {
+            uint32_t raw=uint32_t(address);
+            if(xQueueSend(brokerConfigQueue,&raw,0)==pdTRUE) Serial.println("BROKER_CONFIG_QUEUED");
+          }else Serial.println("BROKER_CONFIG_REJECTED");
+        }else queueDisplay(usbLine,true);
+      }
       usbLength=0;usbOverflow=false;
     } else if(c!='\r' && !usbOverflow) {
       if(uint8_t(c)<32 || uint8_t(c)>126 || usbLength>=sizeof(usbLine)-1) usbOverflow=true;
@@ -227,6 +238,15 @@ void networkTask(void *) {
 #endif
   for (;;) {
     uint32_t now = millis();
+    uint32_t configured;
+    if(brokerConfigQueue && xQueueReceive(brokerConfigQueue,&configured,0)==pdTRUE) {
+      Preferences preferences;
+      if(preferences.begin("parking-broker",false)) {
+        preferences.putString("fallback",IPAddress(configured).toString());preferences.end();
+        mqtt.disconnect();wifiClient.stop();mqttOnline=false;lastMqttAttempt=0;
+        Serial.println("BROKER_CONFIG_SAVED");
+      }
+    }
     if (WiFi.status() != WL_CONNECTED) {
       mqttOnline = false;
       if (mqtt.connected()) mqtt.disconnect();
@@ -256,6 +276,16 @@ void networkTask(void *) {
         Serial.println(WiFi.localIP());
         // A failed connect may leave a half-open transport. Start a fresh socket.
         wifiClient.stop();
+        IPAddress discovered;
+        if(discoverBroker(discovered)) mqtt.setServer(discovered,MQTT_PORT);
+        else {
+          Preferences preferences;
+          String fallback=MQTT_HOST;
+          if(preferences.begin("parking-broker",true)) {fallback=preferences.getString("fallback",fallback);preferences.end();}
+          // PubSubClient retains a hostname pointer: persistent storage is required.
+          static char brokerFallback[128];strlcpy(brokerFallback,fallback.c_str(),sizeof(brokerFallback));
+          mqtt.setServer(brokerFallback,MQTT_PORT);
+        }
         if (mqtt.connect(clientId, MQTT_USERNAME, MQTT_PASSWORD)) {
           recovery.connected();
           xQueueReset(publishQueue); // erase anything queued before this connection
@@ -313,8 +343,9 @@ void setup() {
   pinMode(LDR_PIN, INPUT); pinMode(MQ2_PIN, INPUT);
   publishQueue = xQueueCreate(16, sizeof(Message));
   displayQueue = xQueueCreate(4,sizeof(DisplayMessage));
+  brokerConfigQueue = xQueueCreate(1,sizeof(uint32_t));
   v3Queue=xQueueCreate(4,sizeof(V3Command));randomHex(gatewayBoot,4);
-  if (!publishQueue || !displayQueue || !v3Queue || xTaskCreate(networkTask, "network", 16384, nullptr, 1, nullptr) != pdPASS) {
+  if (!publishQueue || !displayQueue || !brokerConfigQueue || !v3Queue || xTaskCreate(networkTask, "network", 16384, nullptr, 1, nullptr) != pdPASS) {
     Serial.println(F("[MQTT] task setup failed; USB telemetry remains active"));
   }
 }

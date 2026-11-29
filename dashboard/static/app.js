@@ -9,17 +9,18 @@ function zone(id,value){$(id).textContent={clear:'Clear',detected:'Detected',unk
 /* G3 entrance/exit controller (sensor team's parking v1 simulation). Display only. */
 const P3_PHASE=['Boot / check zones','Closed · simulation','Entrance authorization wait','Open · simulation','Closing · simulation','Hold / supervised review'];
 const P3_CLASS=['unknown','available','pending','available','pending','occupied'];
-const P3_REASON=['Boot','Ready','Entrance','Local exit','Manual','Authorized','Closing','Sensor unknown','Conflicting detections','Cycle timeout','Opposite lane','Authorization timeout','Obstruction','Completed','Reset','Stopped'];
+const P3_REASON=['Boot','Ready','Entrance','Local exit','Manual','Authorized','Closing','Sensor unknown','Conflicting detections','Cycle timeout','Opposite lane','Authorization timeout','Obstruction','Completed','Reset','Stopped','Unconfirmed review','Inferred clearance · not measured passage'];
 function renderG3(parking3,p3){
+  const physical=!!p3&&p3.mode==='entrance_exit_auto_physical'&&p3.servo_enabled===true;
   const cm=v=>v===null||v===undefined?'No echo':v+' cm';
   const zoneText=(state,value)=>`${{clear:'Clear',detected:'Detected',unknown:'No echo / unknown'}[state]||'Unknown'}${value==null?'':' · '+value+' cm'}`;
   $('legacy-gate-panel').hidden=!!parking3.enabled;
   $('gate-source-note').hidden=!!parking3.enabled;
   $('p3-link').textContent=p3?'Connected · UART / MQTT':parking3.enabled?'Stale / waiting':'Use combined dashboard';
-  $('parking3-badge').textContent=parking3.enabled?'G3 · isolated simulation · Servo disconnected':'G3 · not enabled on this run';
-  $('parking3-status').textContent=p3?(P3_PHASE[p3.phase]||'Unknown'):parking3.enabled?'Waiting for fresh entrance/exit telemetry':'Not enabled';
+  $('parking3-badge').textContent=physical?'P3 · isolated physical inferred · Position unmeasured':parking3.enabled?(p3?'G3/A3 · simulation firmware · Physical readiness not established':'Waiting for firmware telemetry · Physical readiness not established'):'G3 · not enabled on this run';
+  $('parking3-status').textContent=p3?((P3_PHASE[p3.phase]||'Unknown').replace(' · simulation',physical?' · commanded':'')):parking3.enabled?'Waiting for fresh entrance/exit telemetry':'Not enabled';
   $('parking3-status').className='state '+(p3?(P3_CLASS[p3.phase]||'unknown'):'unknown');
-  $('parking3-detail').textContent=p3?`Direction: ${['none','entrance','exit','manual'][p3.lane]||'unknown'} · Cycle ${p3.cycle} · U1 ${cm(p3.u1_distance_cm)} · U2 ${cm(p3.u2_distance_cm)} · Minimum ${p3.minimum_open_ms/1000}s · Servo disabled`:'New G3 data stays separate from historical G2 passages';
+  $('parking3-detail').textContent=p3?`Direction: ${['none','entrance','exit','manual'][p3.lane]||'unknown'} · Cycle ${p3.cycle} · U1 ${cm(p3.u1_distance_cm)} · U2 ${cm(p3.u2_distance_cm)} · Minimum ${p3.minimum_open_ms/1000}s · ${physical?'Servo build enabled · Position unmeasured · Inferred clearance is not measured passage':'Servo disabled'}`:'New G3 data stays separate from historical G2 passages';
   $('p3-direction').textContent=p3?(['None','Entrance','Exit','Manual'][p3.lane]||'Unknown'):'—';
   $('p3-cycle').textContent=p3?String(p3.cycle):'—';
   $('p3-u1').textContent=p3?zoneText(p3.u1_state,p3.u1_distance_cm):'—';$('p3-u2').textContent=p3?zoneText(p3.u2_state,p3.u2_distance_cm):'—';

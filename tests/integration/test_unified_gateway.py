@@ -10,6 +10,28 @@ from unified_gateway import create_gateway
 
 
 class GatewayTests(unittest.TestCase):
+    def test_physical_readiness_requires_matching_firmware(self):
+        telemetry={'phase':1,'reason':1,'servo_enabled':False,'mode':'entrance_exit_sim',
+                   'u1_state':'clear','u2_state':'clear'}
+        def upstream(request):
+            if request.url.path == '/api/latest':
+                return httpx.Response(200,json={'mqtt_connected':True,'storage_connected':True,
+                    'parking3':{'fresh':True,'clock_verified':True,'telemetry':telemetry}})
+            return httpx.Response(200,json={'storage':'local','gate_mode':'physical_inferred_test',
+                                            'database':'ready','workflow':'passage'})
+        app=create_gateway('http://127.0.0.1:5001','http://127.0.0.1:8001',
+                           auth_required=False,transport=httpx.MockTransport(upstream))
+        with TestClient(app,base_url='http://127.0.0.1',client=('127.0.0.1',50000)) as client:
+            old=client.get('/api/integration/readiness').json()
+            self.assertEqual(old['mode'],'inspection_physical_inferred')
+            self.assertFalse(old['gate_cycle_ready'])
+            self.assertFalse(old['firmware_mode_matches_api'])
+            telemetry.update(mode='entrance_exit_auto_physical',servo_enabled=True)
+            ready=client.get('/api/integration/readiness').json()
+            self.assertTrue(ready['gate_cycle_ready'])
+            self.assertEqual(ready['session_workflow'],'passage')
+            self.assertFalse(ready['session_writes_enabled'])
+
     def setUp(self):
         self.calls = []
         def upstream(request):

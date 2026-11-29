@@ -93,20 +93,26 @@ def create_gateway(sensor_url, parking_url, *, username='', password='', auth_re
         gate = (sensors or {}).get('parking3', {})
         telemetry = gate.get('telemetry') or {}
         healthy = bool(sensors and sensors.get('mqtt_connected') and sensors.get('storage_connected'))
-        return {'mode': 'inspection_simulation', 'sensor_service_ready': healthy,
+        physical = (parking or {}).get('gate_mode') == 'physical_inferred_test'
+        mode_match = (telemetry.get('mode') == 'entrance_exit_auto_physical'
+                      and telemetry.get('servo_enabled') is True) if physical else telemetry.get('servo_enabled') is False
+        return {'mode': 'inspection_physical_inferred' if physical else 'inspection_simulation', 'sensor_service_ready': healthy,
                 'parking_service_ready': bool(parking and parking.get('database') == 'ready'),
                 'parking_storage': (parking or {}).get('storage', 'unknown'),
                 'gate_mode': (parking or {}).get('gate_mode', 'unknown'),
                 'gate_telemetry_fresh': gate.get('fresh', False),
-                'gate_cycle_ready': bool(gate.get('fresh') and gate.get('clock_verified')
+                'gate_cycle_ready': bool(healthy and parking and parking.get('database') == 'ready'
+                                         and parking.get('storage') == 'local'
+                                         and gate.get('fresh') and gate.get('clock_verified')
                                          and telemetry.get('phase') == 1
                                          and telemetry.get('u1_state') == telemetry.get('u2_state') == 'clear'
-                                         and telemetry.get('servo_enabled') is False),
+                                         and mode_match),
+                'firmware_mode_matches_api': mode_match,
                 'gate_phase_code': telemetry.get('phase'), 'gate_reason_code': telemetry.get('reason'),
                 'environment_fresh': (sensors or {}).get('sources', {}).get('esp32', {}).get('fresh', False),
                 'pending_feedback': gate.get('pending_feedback'),
                 'mqtt_prefix': 'parking/test/v1', 'session_writes_enabled': False,
-                'session_workflow': 'pending_teammate_passage_aware_api',
+                'session_workflow': (parking or {}).get('workflow', 'unknown'),
                 'camera_check': 'Open each stream or request a fresh snapshot; health does not capture images'}
 
     @app.api_route('/{path:path}', methods=['GET', 'HEAD', 'POST'])

@@ -1,7 +1,7 @@
 """Initialize/update project-local InfluxDB with seven-day retention, via official HTTP API."""
 import json
 from pathlib import Path
-from urllib.request import Request, urlopen
+from urllib.request import Request, build_opener, ProxyHandler
 from urllib.error import HTTPError
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -18,7 +18,7 @@ def main():
         body = None if data is None else json.dumps(data).encode()
         req = Request("http://127.0.0.1:8086" + path, data=body, method=method,
                       headers={"Authorization": "Token " + token, "Content-Type": "application/json"})
-        with urlopen(req, timeout=10) as response:
+        with build_opener(ProxyHandler({})).open(req, timeout=10) as response:
             raw = response.read()
             return json.loads(raw) if raw else {}
     if api("GET", "/api/v2/setup")["allowed"]:

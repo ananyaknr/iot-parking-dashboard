@@ -5,7 +5,7 @@ from pathlib import Path
 import socket
 import subprocess
 import sys
-from urllib.request import Request, urlopen
+from urllib.request import Request, build_opener, ProxyHandler
 
 ROOT=Path(__file__).resolve().parents[1]
 
@@ -15,11 +15,13 @@ def main():
             raise ValueError('Port 5001 occupied; refusing to start another backend')
     values=dict(line.split('=',1) for line in (ROOT/'.env').read_text().splitlines()
                 if line and not line.startswith('#') and '=' in line)
+    if os.environ.get('DEMO_MQTT_HOST'):
+        values['MQTT_BIND_IP']=os.environ['DEMO_MQTT_HOST']
     def api(method,path,data=None):
         req=Request('http://127.0.0.1:8086'+path,method=method,
                     data=None if data is None else json.dumps(data).encode(),
                     headers={'Authorization':'Token '+values['INFLUX_TOKEN'],'Content-Type':'application/json'})
-        with urlopen(req,timeout=10) as response:return json.load(response)
+        with build_opener(ProxyHandler({})).open(req,timeout=10) as response:return json.load(response)
     org=api('GET','/api/v2/orgs?org=parking')['orgs'][0]['id']
     buckets=api('GET','/api/v2/buckets?orgID='+org)['buckets']
     bucket=next(b for b in buckets if b['name']=='sensor_test')
@@ -37,6 +39,7 @@ def main():
         secret.parent.mkdir(exist_ok=True)
         secret.write_text(json.dumps({'bucket_id':bucket['id'],'token':token}),encoding='utf-8')
     env=dict(os.environ,**values)
+    env['PARKING_V1_PHYSICAL_INFERRED']=os.environ.get('PARKING_V1_PHYSICAL_INFERRED','no')
     env.update(INFLUX_URL='http://127.0.0.1:8086',INFLUX_ORG='parking',INFLUX_BUCKET='sensor_test',
                INFLUX_TOKEN=token,MQTT_HOST=values['MQTT_BIND_IP'],MQTT_TOPIC_PREFIX='parking/test',
                MQTT_CLIENT_ID='parking-gate-isolated-demo',DATA_ORIGIN='hardware_gate_sim',
